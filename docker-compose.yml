@@ -1,0 +1,90 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${DB_USER:-pulseroute}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-pulseroute}
+      POSTGRES_DB: postgres
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infra/postgres/init-databases.sql:/docker-entrypoint-initdb.d/01-init-databases.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  discovery-server:
+    image: pulseroute:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8761:8761"
+
+  product-service:
+    image: pulseroute:local
+    command: ["-jar", "/app/product-service.jar"]
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/product_db
+      DB_USER: ${DB_USER:-pulseroute}
+      DB_PASSWORD: ${DB_PASSWORD:-pulseroute}
+      EUREKA_URL: http://discovery-server:8761/eureka/
+      PULSEROUTE_ADMIN_KEYS: ${PULSEROUTE_ADMIN_KEYS:-local-pulseroute-admin-key-change-before-use-2026}
+    depends_on:
+      postgres: { condition: service_healthy }
+      discovery-server: { condition: service_started }
+    deploy:
+      replicas: 3
+
+  inventory-service:
+    image: pulseroute:local
+    command: ["-jar", "/app/inventory-service.jar"]
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/inventory_db
+      DB_USER: ${DB_USER:-pulseroute}
+      DB_PASSWORD: ${DB_PASSWORD:-pulseroute}
+      EUREKA_URL: http://discovery-server:8761/eureka/
+    depends_on:
+      postgres: { condition: service_healthy }
+      discovery-server: { condition: service_started }
+    deploy:
+      replicas: 2
+
+  api-gateway:
+    image: pulseroute:local
+    command: ["-jar", "/app/api-gateway.jar"]
+    environment:
+      EUREKA_URL: http://discovery-server:8761/eureka/
+      PULSEROUTE_ADMIN_KEYS: ${PULSEROUTE_ADMIN_KEYS:-local-pulseroute-admin-key-change-before-use-2026}
+    ports:
+      - "8080:8080"
+    depends_on:
+      discovery-server: { condition: service_started }
+
+  prometheus:
+    image: prom/prometheus:v3.4.1
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=7d"]
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:9091:9090"
+    depends_on:
+      discovery-server: { condition: service_started }
+
+  grafana:
+    image: grafana/grafana:12.0.1
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-local-grafana-change-me}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+
+volumes:
+  postgres-data:
+  grafana-data:

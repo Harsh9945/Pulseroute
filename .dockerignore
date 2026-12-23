@@ -1,0 +1,11 @@
+**/target
+.git
+.idea
+.vscode
+.env
+PulseRoute*.pdf
+**/target/
+benchmarks/results/
+temp/
+*.pdf
+.git/

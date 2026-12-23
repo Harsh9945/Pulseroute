@@ -1,0 +1,37 @@
+services:
+  product-service:
+    deploy:
+      replicas: 0
+
+  product-chaos-1:
+    image: pulseroute:local
+    command: ["-jar", "/app/product-service.jar"]
+    environment: &product-env
+      DB_URL: jdbc:postgresql://postgres:5432/product_db
+      DB_USER: ${DB_USER:-pulseroute}
+      DB_PASSWORD: ${DB_PASSWORD:-pulseroute}
+      EUREKA_URL: http://discovery-server:8761/eureka/
+      PULSEROUTE_ADMIN_KEYS: ${PULSEROUTE_ADMIN_KEYS:-local-pulseroute-admin-key-change-before-use-2026}
+      SPRING_PROFILES_ACTIVE: chaos
+    ports: ["18081:8080"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      discovery-server: { condition: service_started }
+
+  product-chaos-2:
+    image: pulseroute:local
+    command: ["-jar", "/app/product-service.jar"]
+    environment: *product-env
+    ports: ["18082:8080"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      discovery-server: { condition: service_started }
+
+  product-chaos-3:
+    image: pulseroute:local
+    command: ["-jar", "/app/product-service.jar"]
+    environment: *product-env
+    ports: ["18083:8080"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      discovery-server: { condition: service_started }
