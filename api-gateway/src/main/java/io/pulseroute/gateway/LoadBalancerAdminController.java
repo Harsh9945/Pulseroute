@@ -46,6 +46,9 @@ public class LoadBalancerAdminController {
         authorize(key); stats.reset(service);
     }
     private void authorize(String supplied) {
+        if (Arrays.stream(keys).anyMatch(key -> key.startsWith("local-pulseroute-admin-key-change-before-use"))) {
+            throw new IllegalStateException("The default PulseRoute admin key is a development placeholder; configure PULSEROUTE_ADMIN_KEYS before enabling admin endpoints.");
+        }
         if (supplied == null || keys.length == 0 || Arrays.stream(keys).noneMatch(k -> MessageDigest.isEqual(k.getBytes(StandardCharsets.UTF_8), supplied.getBytes(StandardCharsets.UTF_8)))) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid admin key");
         }

@@ -1,37 +1,94 @@
 # PulseRoute
 
-PulseRoute is a Spring Cloud platform for comparing service discovery and client side load balancing strategies.
+**A Spring Boot microservices lab for service discovery, client-side load balancing, failure handling, and repeatable performance tests.**
+
+[![Maven tests](https://github.com/Harsh9945/Pulseroute/actions/workflows/maven.yml/badge.svg?branch=main)](https://github.com/Harsh9945/Pulseroute/actions/workflows/maven.yml)
+
+PulseRoute routes Product and Inventory API traffic through Spring Cloud Gateway. Eureka provides the list of service instances; a custom Spring Cloud LoadBalancer chooses one using **Round Robin**, **Least Connections**, or **Least Response Time**. Prometheus collects metrics, Grafana presents them, and JMeter exercises normal, mixed, slow-instance, and crash-recovery workloads.
+
+## Results at a glance
+
+The table reports the mean across three measured runs for S1 (baseline Product list), S2 (mixed list/search/detail), and S3 (one Product instance slowed by 500 ms). Latency is sample-weighted; P95 is calculated across the combined measured JTL samples. Throughput is the mean of the three JMeter run throughputs. The local Docker host had intermittent client read timeouts in selected Round Robin and Least Connections runs, so treat the figures as workstation evidence, not an SLA.
+
+| Scenario | Strategy | Requests | Errors | Mean latency | Combined P95 | Mean throughput |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| S1 baseline | Round Robin | 23,030 | 15 (0.07%) | 210 ms | 534 ms | 69.6 req/s |
+| S1 baseline | Least Connections | 19,282 | 34 (0.18%) | 297 ms | 789 ms | 55.2 req/s |
+| S1 baseline | Least Response Time | 66,320 | 0 (0.00%) | 38 ms | 103 ms | 189.8 req/s |
+| S2 mixed | Round Robin | 42,158 | 0 (0.00%) | 93 ms | 267 ms | 121.0 req/s |
+| S2 mixed | Least Connections | 56,284 | 0 (0.00%) | 53 ms | 124 ms | 161.7 req/s |
+| S2 mixed | Least Response Time | 69,122 | 0 (0.00%) | 36 ms | 78 ms | 197.8 req/s |
+| S3 slow instance | Round Robin | 20,535 | 33 (0.16%) | 269 ms | 656 ms | 60.2 req/s |
+| S3 slow instance | Least Connections | 18,821 | 56 (0.30%) | 272 ms | 880 ms | 54.8 req/s |
+| S3 slow instance | Least Response Time | 46,109 | 0 (0.00%) | 83 ms | 196 ms | 133.6 req/s |
+
+S4 stopped one Product instance for 10 seconds during a 90-second Round Robin run: **3,743 requests, 7 errors (0.19%), 622 ms mean, 1,544 ms P95, 43.3 req/s**. S4 was run once. See the [full benchmark report](docs/benchmark-results.md) for each repetition and the host-stability notes.
+
+## Grafana dashboard
+
+The provisioned dashboard shows request rate by algorithm and instance, Product latency percentiles, failures, active requests, and the per-instance EWMA latency score.
+
+![PulseRoute Grafana dashboard with live Product request metrics](docs/images/pulseroute-grafana-dashboard.png)
+
+Captured from the local dashboard after a short Product workload. Open the [local Grafana dashboard](http://localhost:3000/d/pulseroute-v1/pulseroute-v1-overview) or view its [provisioned definition](monitoring/grafana/provisioning/dashboards/json/pulseroute.json).
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  Client --> Gateway[API Gateway :8080]
-  Gateway --> LB[Custom Load Balancer]
-  LB --> Eureka[Eureka :8761]
-  Eureka --> Products[Product Service x3]
-  Eureka --> Inventory[Inventory Service x2]
-  Products --> ProductDB[(PostgreSQL product_db)]
+  Client[Browser / Postman / JMeter] -->|HTTP :8080| Gateway[Spring Cloud Gateway]
+  Gateway -->|instance list| Eureka[Eureka Registry :8761]
+  Gateway -->|custom strategy selects one| Product[Product Service x3]
+  Gateway -->|custom strategy selects one| Inventory[Inventory Service x2]
+  Product --> ProductDB[(PostgreSQL product_db)]
   Inventory --> InventoryDB[(PostgreSQL inventory_db)]
-  Gateway --> Prometheus[Prometheus :9091]
+  Gateway --> Metrics[Micrometer metrics]
+  Metrics --> Prometheus[Prometheus :9091]
   Prometheus --> Grafana[Grafana :3000]
+  Product -. register and heartbeat .-> Eureka
+  Inventory -. register and heartbeat .-> Eureka
 ```
 
-## Run locally
+**Request flow:** the client calls the gateway; the gateway resolves the route through Eureka-backed discovery; PulseRoute's load balancer selects a healthy candidate using the active strategy; the service reads or updates its own database; the gateway returns the response with `X-Request-Id`, `X-Served-By`, and `X-Algorithm` headers and records timing and outcome metrics.
 
-1. Copy `.env.example` to `.env` and set local passwords.
-2. Build and start the stack:
+## Features and project scope
+
+- Three runtime-switchable strategies: `ROUND_ROBIN`, `LEAST_CONNECTIONS`, and `LEAST_RESPONSE_TIME` (EWMA, alpha 0.3).
+- Per-instance in-flight counts, request/failure counters, average/P95 samples, EWMA latency, exclusion cooldown, and serialized trial recovery.
+- A bounded retry for GET requests on configured transient 5xx responses.
+- Product CRUD, paging, sorting, category filtering, and search; Inventory lookup, atomic reserve/release, and idempotency-key replay protection.
+- Flyway-managed PostgreSQL schemas and sample data, Docker Compose replicas, Actuator/Micrometer, Prometheus, and a provisioned Grafana dashboard.
+- JMeter scenarios S1-S4 and Maven regression tests, including a Testcontainers integration test against real PostgreSQL.
+
+The included SRS also proposes future work such as Weighted Round Robin, Adaptive balancing, Redis rate limiting, Config Server, Order/Feign/circuit breaker, Kafka, and tracing. Those are **not implemented in this repository**.
+
+## Quick start
+
+Requirements: Docker Desktop with the Linux engine and Docker Compose. Java 21 and Maven are needed to run tests locally.
+
+1. Create local environment settings from the example and replace its development values:
+
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+
+2. Build and start the default stack:
 
    ```powershell
    docker compose up --build -d
+   docker compose ps
    ```
 
-3. Wait for the Eureka dashboard and all six application instances to finish startup. The business service containers listen internally on port 8080 and are reached through the gateway.
+3. Wait for Product and Inventory instances to register in Eureka. First startup can take a few minutes on a laptop.
 
-   - Gateway: `http://localhost:8080`
-   - Eureka: `http://localhost:8761`
-   - Prometheus: `http://localhost:9091`
-   - Grafana: `http://localhost:3000` (user `admin`, password from `GRAFANA_ADMIN_PASSWORD`)
+| Component | Local URL |
+| --- | --- |
+| API Gateway | [http://localhost:8080](http://localhost:8080) |
+| Eureka | [http://localhost:8761](http://localhost:8761) |
+| Prometheus | [http://localhost:9091](http://localhost:9091) |
+| Grafana | [http://localhost:3000](http://localhost:3000) |
+
+The default Grafana password is in `.env.example`; replace it in `.env` for local use. Compose uses one PostgreSQL container with separate `product_db` and `inventory_db` databases. Product has three replicas and Inventory has two. Business-service containers listen on internal port 8080 and are reached through the gateway.
 
 ## API examples
 
@@ -41,68 +98,87 @@ Invoke-RestMethod 'http://localhost:8080/api/products/search?q=product%202'
 Invoke-RestMethod 'http://localhost:8080/api/inventory/42'
 ```
 
-Runtime algorithm control uses `/admin/lb` and the `X-Admin-Key` header:
+### Protected load-balancer admin API
+
+The committed value in `.env.example` is explicitly a **development placeholder**. The gateway rejects admin requests while that placeholder is configured. Before using admin endpoints, put a unique value in your untracked `.env` file:
+
+```dotenv
+PULSEROUTE_ADMIN_KEYS=replace-with-a-unique-local-secret
+```
+
+Restart the gateway after changing the environment. Then send the configured value in the `X-Admin-Key` header:
 
 ```powershell
-$headers = @{ 'X-Admin-Key' = 'local-pulseroute-admin-key-change-before-use-2026' }
+$headers = @{ 'X-Admin-Key' = $env:PULSEROUTE_ADMIN_KEYS }
 Invoke-RestMethod 'http://localhost:8080/admin/lb/algorithms' -Headers $headers
-Invoke-RestMethod 'http://localhost:8080/admin/lb/PRODUCT-SERVICE/algorithm' -Method Put -Headers $headers -ContentType 'application/json' -Body '{"algorithm":"LEAST_CONNECTIONS"}'
+Invoke-RestMethod 'http://localhost:8080/admin/lb/PRODUCT-SERVICE/algorithm' `
+  -Method Put -Headers $headers -ContentType 'application/json' `
+  -Body '{"algorithm":"LEAST_CONNECTIONS"}'
 Invoke-RestMethod 'http://localhost:8080/admin/lb/PRODUCT-SERVICE/stats' -Headers $headers
 ```
 
-The current strategies are `ROUND_ROBIN`, `LEAST_CONNECTIONS`, and `LEAST_RESPONSE_TIME`. Stats are held in gateway memory and are local to that gateway process.
+Gateway statistics and selected strategy are in memory and local to that gateway process.
+
+## Tests and continuous integration
+
+GitHub Actions runs `mvn --batch-mode --no-transfer-progress test` on pushes and pull requests targeting `main`, using Temurin Java 21 and Maven dependency caching. The Inventory integration test starts PostgreSQL 16 through Testcontainers, runs the real reservation service against it, and checks persisted stock and idempotent replay. The CI Ubuntu runner provides Docker for Testcontainers.
+
+Run the suite locally:
+
+```powershell
+mvn test
+```
+
+The Testcontainers integration test requires Docker to be running. Focused tests cover Product controller behavior, load-balancer score-read concurrency, and Inventory idempotency.
 
 ## JMeter benchmarks
 
-The JMeter plan is `benchmarks/jmeter/products.jmx`. The PowerShell runner uses the JMeter installation under the current user’s Downloads folder by default; override `-JMeterPath` if it is installed elsewhere. It uses the project headless logger in `benchmarks/jmeter/log4j2-headless.xml`. Each algorithm/run gets a 60 second warmup and a measured run. JTL data and a JMeter HTML dashboard are written under `benchmarks/results/jmeter/` on D:. On Windows, run PowerShell with Administrator access if JMeter reports denied Java Preferences registry access. The smoke run below is only a runner check; use the SRS sample sizes for reported results.
+The JMeter plan is `benchmarks/jmeter/products.jmx`. The PowerShell scripts use the JMeter installation in the current user's Downloads folder by default; pass `-JMeterPath` to override it. Generated JTL files and HTML dashboards are written under `benchmarks/results/jmeter/` and are intentionally git-ignored. Use the SRS sample sizes below for reportable runs; the ten-second example is only a smoke check.
 
-### S1: baseline
+### S1: baseline Product list
 
 ```powershell
 .\benchmarks\run-jmeter.ps1 -Scenario S1 -Runs 3 -Vus 20 -WarmupSeconds 60 -DurationSeconds 120
 ```
 
-Use `-StartRun 2 -Runs 2` to resume a strategy at runs 2 and 3 without overwriting run 1.
-
-### S2: uneven workload
+### S2: mixed list, search, and detail workload
 
 ```powershell
 .\benchmarks\run-jmeter.ps1 -Scenario S2 -Runs 3 -Vus 20 -WarmupSeconds 60 -DurationSeconds 120
 ```
 
-S2 mixes product list, search, and detail requests.
+### S3: 500 ms latency on one Product instance
 
-### S3: slow instance
-
-Start the chaos overlay so each Product instance has a stable host port, then run:
+Start the chaos overlay, then run the benchmark. The script resets chaos latency after each run.
 
 ```powershell
 docker compose -f docker-compose.yml -f docker-compose.chaos.yml up --build -d
 .\benchmarks\run-jmeter.ps1 -Scenario S3 -ChaosUrl 'http://localhost:18081' -LatencyMs 500 -Runs 3 -Vus 20 -WarmupSeconds 60 -DurationSeconds 120
 ```
 
-The runner applies 500 ms latency to Product instance 1 and resets its chaos state after each run.
-
-### S4: crash and recovery
-
-With the chaos overlay running, execute:
+### S4: stop and restart one Product instance
 
 ```powershell
 .\benchmarks\run-jmeter-crash.ps1 -Vus 30 -CrashAfterSeconds 30 -DownSeconds 10
+docker compose up -d --remove-orphans
 ```
 
-It stops Product instance 2 during a 90 second load run and restarts it.
+## Repository map
 
-For a quick plan check, use `-Runs 1 -Vus 1 -WarmupSeconds 0 -DurationSeconds 10`; do not use smoke-run output in the benchmark report.
+| Path | Contents |
+| --- | --- |
+| `api-gateway/` | Gateway routes, strategy/admin wiring, tracking filter, and metrics. |
+| `pulseroute-lb/` | Strategy interface, algorithms, custom Spring Cloud LoadBalancer, and stats. |
+| `discovery-server/` | Eureka server. |
+| `product-service/` | Product API, schema migrations, and controller tests. |
+| `inventory-service/` | Inventory and reservation APIs, migrations, unit tests, and PostgreSQL integration test. |
+| `monitoring/` | Prometheus config and Grafana dashboard provisioning. |
+| `benchmarks/` | JMeter plan, k6 plan, and PowerShell runners. |
+| `docs/` | Full benchmark results and dependency/design notes. |
+| `.github/workflows/maven.yml` | Java 21 Maven test workflow. |
 
-## Dependency and design notes
+## Design notes and limitations
 
-The resolved baseline versions and the V1 design tradeoffs are recorded in [docs/dependency-plan.md](docs/dependency-plan.md). Key choices: Eureka owns discovery, the gateway owns per-request selection, the custom load balancer owns strategy selection and passive instance health, and PostgreSQL databases are separated per service.
+The resolved versions and design tradeoffs are documented in [docs/dependency-plan.md](docs/dependency-plan.md). Eureka supplies a periodically refreshed registry view; request-level failure tracking helps handle stale or unhealthy instances. Gateway statistics are process-local. The local Compose setup and benchmark runs are for learning and evaluation, not a production SLA. Review [docs/benchmark-results.md](docs/benchmark-results.md) for per-run values and timeouts before drawing performance conclusions.
 
-## Current runtime note
-
-The core Compose services have been started and manually checked. Prometheus and Grafana are defined in the default Compose file; if Docker Hub image pulls time out, retry `docker compose up -d prometheus grafana` after the images are available.
-
-The default credentials in `.env.example` are for local development only.
-
-The repeated JMeter measurements, including S4 recovery, are recorded in [docs/benchmark-results.md](docs/benchmark-results.md). Regression tests cover the adaptive load-balancer strategies, Inventory idempotency, and Product controller behavior. Several load runs recorded read timeouts on this workstation, so use the per-run results and host-stability notes when interpreting the benchmark.
+`.env` and other `.env.*` files are ignored by Git; `.env.example` remains tracked as a template. The committed admin key is a placeholder and is rejected by the gateway. Never put real credentials in the repository.
