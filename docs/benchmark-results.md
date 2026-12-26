@@ -2,11 +2,30 @@
 
 ## Status
 
+### Host constraints and reporting method
+
+The workstation has an Intel Core i5-1235U and approximately 7.7 GiB RAM. The current Docker engine reports approximately 3.7 GiB of memory, a tight budget for the full stack. Memory pressure may have contributed to read timeouts and run-to-run variation. Memory-pressure telemetry and the exact allocation during the original runs were not recorded, so the cause remains unconfirmed.
+
+The runner executes strategies in blocks, with repetitions inside each strategy. Warmups are excluded from measured results for all strategies. Some attempts were repeated after startup or host instability. There was no preregistered exclusion threshold, and the decision to rerun was not applied uniformly. The retained measured Round Robin and Least Connections runs include timeouts. This limits fair causal comparisons between strategies.
+
+### Recorded discarded attempts
+
+The following figures are preserved in the run notes. The runner reused output names on reruns, so original JTL files and complete statistics are not available for every attempt. A dash means the value was not recorded. These attempts are excluded from the main tables.
+
+| Scenario / strategy / attempt | Samples | Errors | Error rate | Reason or outcome |
+| --- | ---: | ---: | ---: | --- |
+| S1 Least Connections run 1, initial measured attempt | 3,316 | 69 | 2.08% | Repeated after the stack warmed; final run had zero measured errors. |
+| S1 Least Response Time, cold-start warmup | 254 | 87 | 34.25% | Stopped during startup timeouts. |
+| S3 Least Response Time run 1, initial measured attempt | 637 | 83 | 13.03% | Repeated after startup instability; final run had zero measured errors. |
+| S3 Least Response Time run 2, initial warmup | 40 | 40 | 100% | Warmup failed; repeated after Docker restart. |
+
+S1 Least Connections run 2 also had 14 warmup errors, with a clean measured window. The warmup sample count was not recorded. Earlier exploratory runs and interrupted attempts are not fully archived, so this table cannot establish an exhaustive attempt history. A future comparison should retain every attempt under a unique ID, predefine a startup readiness rule, and interleave strategies.
+
 The report includes completed three-run matrices for S1, S2, and S3, plus one S4 crash and recovery run. JMeter ran on the local Docker Desktop workstation with 20 virtual users for S1-S3 and 30 users for S4. Each measured run used a 60 second warmup and a 120 second measurement window, except S4, which used a 90 second window. S3 injected 500 ms latency into one Product instance. S4 stopped one Product instance for 10 seconds and restarted it.
 
 ## S1 repeated runs (December 22, 2026)
 
-The configured runner was fixed to use a headless Log4j configuration and longer startup request timeouts. JMeter ran with 20 virtual users, a 60 second warmup, and a 120 second measurement window per run. The following measured runs completed before repeated host timeouts made further runs unsuitable. JMeter p95 values below are the dashboard's 95th percentile (`pct2ResTime`).
+The configured runner was fixed to use a headless Log4j configuration and longer startup request timeouts. JMeter ran with 20 virtual users, a 60 second warmup, and a 120 second measurement window per run. The table contains the final measured repetitions. JMeter p95 values below are the dashboard's 95th percentile (`pct2ResTime`).
 
 | Algorithm | Run | Requests | Errors | Error rate | Mean latency | p95 latency | Throughput |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -54,7 +73,7 @@ S3 injected 500 ms latency into Product chaos instance 1. All nine measured runs
 | Least Response Time | 2 | 12,181 | 0 | 0.00% | 121 ms | 324 ms | 105.0 req/s |
 | Least Response Time | 3 | 17,046 | 0 | 0.00% | 61 ms | 144 ms | 150.4 req/s |
 
-The first Least Response Time run 1 attempt had 83 timeouts among 637 requests. Its repeat after the stack was stable completed with zero errors, as did runs 2 and 3. This shows that startup and host stability affected the initial attempt; use the final per-run values for comparison.
+The first Least Response Time run 1 attempt had 83 timeouts among 637 requests. Its repeat completed with zero errors, as did runs 2 and 3. Startup and host conditions may have influenced the difference. See the discarded-attempt notes above.
 
 ## S4 crash and recovery
 
