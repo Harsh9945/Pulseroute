@@ -2,11 +2,17 @@
 
 **A Spring Boot microservices lab for service discovery, client-side load balancing, failure handling, and repeatable performance tests.**
 
-[![Maven tests](https://github.com/Harsh9945/Pulseroute/actions/workflows/maven.yml/badge.svg?branch=main)](https://github.com/Harsh9945/Pulseroute/actions/workflows/maven.yml)
+![Maven tests](https://github.com/Harsh9945/Pulseroute/actions/workflows/maven.yml/badge.svg)
 
 PulseRoute routes Product and Inventory API traffic through Spring Cloud Gateway. Eureka provides the list of service instances; a custom Spring Cloud LoadBalancer chooses one using **Round Robin**, **Least Connections**, or **Least Response Time**. Prometheus collects metrics, Grafana presents them, and JMeter exercises normal, mixed, slow-instance, and crash-recovery workloads.
 
 ## Results at a glance
+
+**Key takeaways**
+
+- Least Response Time had the lowest combined P95 in S1, S2 and S3 on this workstation.
+- Round Robin and Least Connections had occasional client read timeouts. All final S2 runs had zero measured errors.
+- The strategies ran in blocks, so changes in host load and warmup may influence comparisons. The S1 throughput gap does not establish a causal speedup.
 
 The table reports the mean across three measured runs for S1 (baseline Product list), S2 (mixed list/search/detail), and S3 (one Product instance slowed by 500 ms). Latency is sample-weighted; P95 is calculated across the combined measured JTL samples. Throughput is the mean of the three JMeter run throughputs. The local Docker host had intermittent client read timeouts in selected Round Robin and Least Connections runs, so treat the figures as workstation evidence, not an SLA.
 
@@ -24,6 +30,12 @@ The table reports the mean across three measured runs for S1 (baseline Product l
 
 S4 stopped one Product instance for 10 seconds during a 90-second Round Robin run: **3,743 requests, 7 errors (0.19%), 622 ms mean, 1,544 ms P95, 43.3 req/s**. S4 was run once. See the [full benchmark report](docs/benchmark-results.md) for each repetition and the host-stability notes.
 
+### Benchmark method and hardware
+
+The runner loops over strategies first and repetitions second. The default order is RR runs 1–3, LC runs 1–3, then LRT runs 1–3. Some failed attempts were rerun separately after startup stabilized. The published results were not collected in an interleaved sequence. Each S1–S3 run used 20 virtual users, 60 seconds of warmup and 120 seconds of measurement.
+
+The workstation has a 12th Gen Intel Core i5-1235U (10 cores, 12 logical processors) and approximately 7.7 GiB RAM. The current Docker engine reports 12 CPUs and approximately 3.7 GiB available memory. The exact Docker allocation at benchmark time was not recorded.
+
 ## Grafana dashboard
 
 The provisioned dashboard shows request rate by algorithm and instance, Product latency percentiles, failures, active requests, and the per-instance EWMA latency score.
@@ -36,20 +48,27 @@ Captured from the local dashboard after a short Product workload. Open the [loca
 
 ```mermaid
 flowchart LR
-  Client[Browser / Postman / JMeter] -->|HTTP :8080| Gateway[Spring Cloud Gateway]
+  Client[Browser / Postman / JMeter] -->|HTTP :8080| Gateway[API Gateway and custom load balancer]
   Gateway -->|instance list| Eureka[Eureka Registry :8761]
   Gateway -->|custom strategy selects one| Product[Product Service x3]
   Gateway -->|custom strategy selects one| Inventory[Inventory Service x2]
   Product --> ProductDB[(PostgreSQL product_db)]
   Inventory --> InventoryDB[(PostgreSQL inventory_db)]
-  Gateway --> Metrics[Micrometer metrics]
-  Metrics --> Prometheus[Prometheus :9091]
-  Prometheus --> Grafana[Grafana :3000]
+  Prometheus[Prometheus :9091] -. scrapes .-> Gateway
+  Prometheus -. discovers via .-> Eureka
+  Grafana[Grafana :3000] --> Prometheus
   Product -. register and heartbeat .-> Eureka
   Inventory -. register and heartbeat .-> Eureka
 ```
 
 **Request flow:** the client calls the gateway; the gateway resolves the route through Eureka-backed discovery; PulseRoute's load balancer selects a healthy candidate using the active strategy; the service reads or updates its own database; the gateway returns the response with `X-Request-Id`, `X-Served-By`, and `X-Algorithm` headers and records timing and outcome metrics.
+
+### Design decisions
+
+- A strategy interface keeps selection algorithms independent. The registry switches the active strategy per service at runtime.
+- The tracking filter runs at order `10151`, after the reactive load-balancer filter at `10150`, so it can read the selected destination.
+- `doFinally` finishes request tracking on completion, error or cancellation and decrements the active count once for that tracked invocation.
+- Least Connections and Least Response Time read each score once per selection. This prevents changing scores from leaving an empty candidate set during selection.
 
 ## Features and project scope
 
@@ -132,6 +151,8 @@ mvn test
 The Testcontainers integration test requires Docker to be running. Focused tests cover Product controller behavior, load-balancer score-read concurrency, and Inventory idempotency.
 
 ## JMeter benchmarks
+
+The benchmark scripts require Windows PowerShell. The Docker Compose commands work on Windows, macOS and Linux with Docker Compose installed.
 
 The JMeter plan is `benchmarks/jmeter/products.jmx`. The PowerShell scripts use the JMeter installation in the current user's Downloads folder by default; pass `-JMeterPath` to override it. Generated JTL files and HTML dashboards are written under `benchmarks/results/jmeter/` and are intentionally git-ignored. Use the SRS sample sizes below for reportable runs; the ten-second example is only a smoke check.
 
