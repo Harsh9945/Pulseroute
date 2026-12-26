@@ -32,7 +32,7 @@ S4 stopped one Product instance for 10 seconds during a 90-second Round Robin ru
 
 ### Benchmark method and hardware
 
-The runner loops over strategies first and repetitions second. The default order is RR runs 1–3, LC runs 1–3, then LRT runs 1–3. Some failed attempts were rerun separately after startup stabilized. The published results were not collected in an interleaved sequence. Each S1–S3 run used 20 virtual users, 60 seconds of warmup and 120 seconds of measurement.
+The runner loops over strategies first and repetitions second. The default order is RR runs 1–3, LC runs 1–3, then LRT runs 1–3. Startup and host instability prompted some reruns, while several mid-run Round Robin and Least Connections timeouts were retained. There was no fixed exclusion threshold, and rerun decisions were not uniform. The [report](docs/benchmark-results.md#recorded-discarded-attempts) lists the recorded discarded attempts and identifies gaps in the historical record. The published results were not collected in an interleaved sequence. Each S1–S3 run used 20 virtual users, 60 seconds of warmup and 120 seconds of measurement.
 
 The workstation has a 12th Gen Intel Core i5-1235U (10 cores, 12 logical processors) and approximately 7.7 GiB RAM. The current Docker engine reports 12 CPUs and approximately 3.7 GiB available memory. The exact Docker allocation at benchmark time was not recorded. This is a tight memory budget for the full stack, and memory pressure may have contributed to timeouts and run-to-run variation. No memory-pressure telemetry was captured to establish the cause.
 
